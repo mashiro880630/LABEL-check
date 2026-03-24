@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>標籤辨識小幫手</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <style>
+        body { -webkit-tap-highlight-color: transparent; }
+        .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+    </style>
+</head>
+<body class="bg-gray-100">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useRef, useEffect } = React;
+
+        // --- 設定 ---
+        const apiKey =AIzaSyBlthm9tR6FZ1p_bHCBF3rYVGqGBHUtIy8; 
+
+        // --- Lucide 圖示組件化 ---
+        const Icon = ({ name, className = "w-5 h-5" }) => {
+            const [svg, setSvg] = useState("");
+            useEffect(() => {
+                if (window.lucide) {
+                    const iconSvg = lucide.createIcons.icons[name];
+                    // 這裡簡化處理，直接用 SVG 字串或讓 lucide 渲染
+                }
+            }, [name]);
+            // 為確保 100% 運作，手動定義常用 SVG
+            const icons = {
+                camera: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>,
+                spreadsheet: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h8"/><path d="M10 9H8"/></svg>,
+                check: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M20 6 9 17l-5-5"/></svg>,
+                x: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>,
+                trash: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>,
+                plus: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M5 12h14"/><path d="M12 5v14"/></svg>,
+                loader: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`${className} animate-spin`}><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>,
+                edit: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>,
+                scan: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg>
+            };
+            return icons[name] || null;
+        };
+
+        // --- API ---
+        const callGeminiVisionAPI = async (base64Image, prompt) => {
+            // 使用目前的穩定版 1.5 Flash
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`;
+            const payload = {
+                contents: [{
+                    parts: [
+                        { text: prompt },
+                        { inlineData: { mimeType: "image/jpeg", data: base64Image.split(',')[1] } }
+                    ]
+                }],
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            productName: { type: "STRING" },
+                            weight: { type: "STRING" },
+                            batchNo: { type: "STRING" },
+                            mfgDate: { type: "STRING" },
+                            expDate: { type: "STRING" }
+                        }
+                    }
+                }
+            };
+
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (!response.ok) throw new Error("API 請求失敗");
+            const result = await response.json();
+            return JSON.parse(result.candidates[0].content.parts[0].text);
+        };
+
+        // --- 主程式 ---
+        function App() {
+            const [currentView, setCurrentView] = useState('CAMERA');
+            const [records, setRecords] = useState([]);
+            const [capturedImage, setCapturedImage] = useState(null);
+            const [parsedData, setParsedData] = useState(null);
+
+            useEffect(() => {
+                const saved = localStorage.getItem('labelScannerRecords');
+                if (saved) setRecords(JSON.parse(saved));
+            }, []);
+
+            useEffect(() => {
+                localStorage.setItem('labelScannerRecords', JSON.stringify(records));
+            }, [records]);
+
+            const handleCapture = (img) => {
+                setCapturedImage(img);
+                setCurrentView('LOADING');
+                processImage(img);
+            };
+
+            const processImage = async (img) => {
+                try {
+                    const prompt = "分析標籤圖片，擷取：品名、重量、批號、製造日期(mfgDate)、有效日期(expDate)。";
+                    const data = await callGeminiVisionAPI(img, prompt);
+                    setParsedData(data);
+                    setCurrentView('EDIT');
+                } catch (err) {
+                    alert("辨識失敗: " + err.message);
+                    setParsedData({ productName: "", weight: "", batchNo: "", mfgDate: "", expDate: "" });
+                    setCurrentView('EDIT');
+                }
+            };
+
+            const saveRecord = (data) => {
+                setRecords([{ id: Date.now(), dateScanned: new Date().toLocaleString(), image: capturedImage, ...data }, ...records]);
+                setCurrentView('LIST');
+            };
+
+            const exportToExcel = () => {
+                const worksheet = XLSX.utils.json_to_sheet(records.map(r => ({
+                    "掃描時間": r.dateScanned, "品名": r.productName, "重量": r.weight, "批號": r.batchNo, "製造日期": r.mfgDate, "有效日期": r.expDate
+                })));
+                const workbook = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(workbook, worksheet, "Data");
+                XLSX.writeFile(workbook, `標籤紀錄.xlsx`);
+            };
+
+            return (
+                <div className="flex flex-col h-screen max-w-md mx-auto bg-white shadow-xl overflow-hidden">
+                    <header className="bg-blue-600 text-white p-4 flex justify-between items-center shadow-md">
+                        <h1 className="font-bold flex items-center gap-2"><Icon name="scan" /> 標籤辨識小幫手</h1>
+                        {currentView === 'LIST' && <button onClick={exportToExcel} className="p-2 bg-green-500 rounded-full"><Icon name="spreadsheet" /></button>}
+                    </header>
+
+                    <main className="flex-1 relative overflow-y-auto">
+                        {currentView === 'CAMERA' && <CameraView onCapture={handleCapture} />}
+                        {currentView === 'LOADING' && <div className="h-full flex flex-col items-center justify-center p-10 text-center">
+                            <Icon name="loader" className="w-12 h-12 text-blue-600 mb-4" />
+                            <p className="font-bold text-lg">AI 正在努力閱讀中...</p>
+                        </div>}
+                        {currentView === 'EDIT' && <EditView data={parsedData} image={capturedImage} onSave={saveRecord} onCancel={() => setCurrentView('CAMERA')} />}
+                        {currentView === 'LIST' && <ListView records={records} onDelete={id => setRecords(records.filter(r => r.id !== id))} />}
+                    </main>
+
+                    <nav className="flex border-t bg-gray-50 pb-safe">
+                        <button onClick={() => setCurrentView('CAMERA')} className={`flex-1 p-4 flex flex-col items-center ${currentView === 'CAMERA' ? 'text-blue-600' : 'text-gray-400'}`}>
+                            <Icon name="camera" /><span className="text-xs mt-1 font-bold">辨識</span>
+                        </button>
+                        <button onClick={() => setCurrentView('LIST')} className={`flex-1 p-4 flex flex-col items-center ${currentView === 'LIST' ? 'text-blue-600' : 'text-gray-400'}`}>
+                            <Icon name="spreadsheet" /><span className="text-xs mt-1 font-bold">歷史紀錄</span>
+                        </button>
+                    </nav>
+                </div>
+            );
+        }
+
+        const CameraView = ({ onCapture }) => {
+            const videoRef = useRef(null);
+            const inputRef = useRef(null);
+
+            useEffect(() => {
+                navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+                    .then(stream => { if(videoRef.current) videoRef.current.srcObject = stream; })
+                    .catch(() => alert("無法啟動相機，請點選按鈕上傳照片"));
+            }, []);
+
+            const takePhoto = () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = videoRef.current.videoWidth;
+                canvas.height = videoRef.current.videoHeight;
+                canvas.getContext('2d').drawImage(videoRef.current, 0, 0);
+                onCapture(canvas.toDataURL('image/jpeg'));
+            };
+
+            const handleFile = (e) => {
+                const reader = new FileReader();
+                reader.onload = () => onCapture(reader.result);
+                reader.readAsDataURL(e.target.files[0]);
+            };
+
+            return (
+                <div className="h-full bg-black flex flex-col">
+                    <video ref={videoRef} autoPlay playsInline className="flex-1 object-cover" />
+                    <div className="p-6 flex justify-around items-center bg-gray-900">
+                        <button onClick={() => inputRef.current.click()} className="p-3 bg-gray-700 text-white rounded-full"><Icon name="plus" /></button>
+                        <button onClick={takePhoto} className="w-16 h-16 bg-white rounded-full border-4 border-gray-400"></button>
+                        <input ref={inputRef} type="file" className="hidden" accept="image/*" onChange={handleFile} />
+                    </div>
+                </div>
+            );
+        };
+
+        const EditView = ({ data, image, onSave, onCancel }) => {
+            const [form, setForm] = useState(data);
+            return (
+                <div className="p-4 space-y-4">
+                    <img src={image} className="w-full h-40 object-contain bg-gray-100 rounded-lg" />
+                    <div className="space-y-3">
+                        {['productName', 'weight', 'batchNo', 'mfgDate', 'expDate'].map(key => (
+                            <div key={key}>
+                                <label className="text-xs text-gray-500 font-bold uppercase">{key}</label>
+                                <input className="w-full p-3 border rounded-lg bg-gray-50" value={form[key] || ''} onChange={e => setForm({...form, [key]: e.target.value})} />
+                            </div>
+                        ))}
+                    </div>
+                    <div className="flex gap-2">
+                        <button onClick={onCancel} className="flex-1 p-4 bg-gray-200 rounded-xl font-bold">取消</button>
+                        <button onClick={() => onSave(form)} className="flex-1 p-4 bg-blue-600 text-white rounded-xl font-bold">儲存紀錄</button>
+                    </div>
+                </div>
+            );
+        };
+
+        const ListView = ({ records, onDelete }) => (
+            <div className="p-4 space-y-3">
+                {records.length === 0 ? <p className="text-center py-10 text-gray-400">尚無紀錄</p> : 
+                    records.map(r => (
+                        <div key={r.id} className="flex gap-3 p-3 bg-white border rounded-xl shadow-sm relative">
+                            <img src={r.image} className="w-20 h-20 object-cover rounded-md bg-gray-50" />
+                            <div className="flex-1 min-w-0">
+                                <h3 className="font-bold truncate">{r.productName || '未命名產品'}</h3>
+                                <p className="text-xs text-gray-500 mt-1">效期: {r.expDate || 'N/A'}</p>
+                                <p className="text-xs text-gray-500">批號: {r.batchNo || 'N/A'}</p>
+                            </div>
+                            <button onClick={() => onDelete(r.id)} className="text-red-400 self-start"><Icon name="trash" /></button>
+                        </div>
+                    ))
+                }
+            </div>
+        );
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
